@@ -1,0 +1,14 @@
+# --- SUBMENU .init ---
+KEY=B
+NAME=Backup
+ICON=💾
+DESC=Create local archives, sync backups & verify snapshots
+SCRIPT=main/backup
+WORKDIR=$HOMEDIR/backups
+SSH=
+SORT=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=

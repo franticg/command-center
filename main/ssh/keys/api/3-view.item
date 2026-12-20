@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=View API Key
+ICON=👁️
+DESC=Decrypt & view an API secret + account metadata
+SCRIPT=modules/ssh-vault.fish view-api
+WORKDIR=vault/api
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=C
+NAME=Connect
+ICON=🌐
+DESC=One-key SSH connections (auto-scanned from main/ssh/connect/)
+SCRIPT=main/ssh/connect
+WORKDIR=~/.ssh
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

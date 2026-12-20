@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=List API Keys
+ICON=📋
+DESC=List stored API keys & mapped $ENV_VAR names
+SCRIPT=modules/ssh-vault.fish list-api
+WORKDIR=vault/api
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

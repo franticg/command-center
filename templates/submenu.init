@@ -1,0 +1,18 @@
+# ==============================================================================
+#  Submenu Initialization Template (.init)
+#  Required: KEY= (use * for 1-9 auto-number), NAME=
+#  Optional: Leave any field blank to use its default behavior.
+# ==============================================================================
+KEY=*
+NAME=New Submenu
+ICON=
+DESC=
+SCRIPT=
+WORKDIR=
+SSH=
+SORT=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=

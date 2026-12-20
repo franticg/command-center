@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=List Keys
+ICON=📋
+DESC=Show fingerprints & managed keys in vault/ssh/
+SCRIPT=modules/ssh-vault.fish list-ssh
+WORKDIR=vault/ssh
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

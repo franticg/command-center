@@ -1,0 +1,6 @@
+# --- SUBMENU .init ---
+KEY=V
+NAME=Key Vault
+ICON=🔐
+DESC=Host SSH Keys & Encrypted API Key Vault
+SCRIPT=main/ssh/keys

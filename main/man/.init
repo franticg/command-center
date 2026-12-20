@@ -1,0 +1,8 @@
+# --- SUBMENU .init ---
+KEY=M
+NAME=Man Pages
+ICON=📘
+DESC=Documentation & quickstart guides
+SCRIPT=main/man
+WORKDIR=$HOMEDIR
+GLOBAL=true

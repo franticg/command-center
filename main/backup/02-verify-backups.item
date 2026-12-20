@@ -1,0 +1,31 @@
+#!/usr/bin/env fish
+# --- MENU INIT ---
+# KEY=*
+# NAME=Verify Backups
+# ICON=✅
+# DESC=List & integrity-check tar.gz archives in $HOMEDIR/backups
+# SCRIPT=self
+# WORKDIR=$HOMEDIR/backups
+# SSH=
+# SORT=
+# SHOWIN=
+# HIDDEN=false
+# GLOBAL=false
+# CASELOCK=true
+# AUTH=
+# --- END INIT ---
+
+set -l su_root (dirname (dirname (dirname (status filename))))
+set -l bdir "$su_root/backups"
+set -l archives (ls -1t "$bdir"/*.tar.gz 2>/dev/null)
+if test (count $archives) -eq 0
+    echo "ℹ️  No backup archives found in $bdir yet."
+    exit 0
+end
+for arc in $archives
+    if tar -tzf "$arc" >/dev/null 2>&1
+        echo "✅ OK   : "(basename "$arc")" ("(du -h "$arc" | cut -f1)")"
+    else
+        echo "❌ FAIL : "(basename "$arc")
+    end
+end

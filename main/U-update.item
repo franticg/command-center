@@ -1,0 +1,29 @@
+#!/usr/bin/env fish
+# --- MENU INIT ---
+# KEY=U
+# NAME=Update
+# ICON=🔄
+# DESC=Check GitHub remote (update.yaml) & install latest release
+# SCRIPT=self
+# WORKDIR=$HOMEDIR
+# SSH=
+# SORT=
+# SHOWIN=
+# HIDDEN=false
+# GLOBAL=false
+# CASELOCK=true
+# AUTH=
+# --- END INIT ---
+
+# --- INFO ---
+# Config=update.yaml (REPO_URL, REMOTE, BRANCH, AUTO_BACKUP)
+# CLI=system-update --check-update | system-update --update
+# --- END INFO ---
+
+set -l su_root (dirname (dirname (status filename)))
+"$su_root/system-update" --check-update
+echo ""
+read -P "Pull & install updates now? [y/N]: " ans
+if contains -- (string lower -- (string trim -- "$ans")) y yes
+    "$su_root/system-update" --update
+end

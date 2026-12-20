@@ -1,0 +1,19 @@
+#!/usr/bin/env fish
+# --- MENU INIT ---
+# KEY=A
+# NAME=Backup & Verify All
+# ICON=
+# DESC=Create a new backup snapshot and verify all archives
+# SCRIPT=self
+# WORKDIR=$HOMEDIR/backups
+# SSH=
+# SORT=
+# SHOWIN=
+# HIDDEN=false
+# GLOBAL=true
+# CASELOCK=true
+# AUTH=confirm
+# --- END INIT ---
+
+set -l bdir (dirname (status filename))
+"$bdir/01-config-backup.item"; and "$bdir/02-verify-backups.item"

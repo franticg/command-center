@@ -1,0 +1,8 @@
+# Command Center v26.12.1 — Core Runtime Dependencies
+# Note: Uses Python 3 standard library only (zero pip packages required).
+# Install these system packages via your distro package manager:
+
+python >= 3.10
+fish >= 3.6
+gnupg >= 2.2
+openssh >= 9.0

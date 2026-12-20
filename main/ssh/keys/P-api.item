@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=P
+NAME=API Keys
+ICON=🛡️
+DESC=Store, decrypt, export env vars & manage encrypted API keys
+SCRIPT=main/ssh/keys/api
+WORKDIR=vault/api
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

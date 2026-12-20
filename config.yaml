@@ -1,0 +1,17 @@
+# ==============================================================================
+#  Command Center v26.12.1 — User Configuration (config.yaml)
+#  Leave any setting blank ("") to use its automatic or system default.
+# ==============================================================================
+
+APP_NAME: "Command Center"          # Title displayed on the Main Menu header
+APP_VERSION: "26.12.1"              # Version string shown by --version and header
+HOMEDIR: ""                         # Blank = auto-detects folder where system-update lives; or hard-set a path
+EDITOR: ""                          # Blank = uses system $EDITOR (fallback: nano); e.g. "micro", "nvim", "code --wait"
+FILEMAN: ""                         # Blank = auto-detects lf -> yazi -> ranger -> mc -> xdg-open; or set custom app
+PER_PAGE_LISTING: 9                 # Max items per page (1-9 recommended for single-key selection; default: 9)
+SORT: "alpha"                       # Menu sort mode: "alpha" | "folders_first" | "items_first" (default: "alpha")
+BORDER_COLOR: "brblue"              # TUI box color: brblue | brcyan | yellow | green | white
+CACHE_ENABLED: true                 # Enable persistent mtime-indexed registry cache across reboots
+CACHE_DIR: ""                       # Blank = ~/.cache/command-center; or set custom cache path
+AUDIT_LOG: ""                       # Blank = ~/.local/share/command-center-audit.log
+AUTH_HOOK: ""                       # Blank = built-in confirmation; or path to custom auth script (see lib/auth-gate.example.fish)

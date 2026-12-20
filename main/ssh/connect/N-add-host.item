@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=N
+NAME=New SSH Host
+ICON=➕
+DESC=Add a new SSH host plugin to main/ssh/connect/
+SCRIPT=modules/ssh-vault.fish add-host
+WORKDIR=~/.ssh
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

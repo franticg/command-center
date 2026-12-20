@@ -1,0 +1,7 @@
+# --- MENU INIT ---
+KEY=V
+NAME=Key Vault
+ICON=🔐
+DESC=Manage Host SSH Keys & Encrypted API Keys
+SCRIPT=main/ssh/keys
+# --- END INIT ---

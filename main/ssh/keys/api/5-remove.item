@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=Remove API Key
+ICON=🗑️
+DESC=Move an encrypted API key to .trash/
+SCRIPT=modules/ssh-vault.fish del-api
+WORKDIR=vault/api
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=Remove Key
+ICON=🗑️
+DESC=Move an SSH key from vault/ssh/ to .trash/
+SCRIPT=modules/ssh-vault.fish del-ssh
+WORKDIR=vault/ssh
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

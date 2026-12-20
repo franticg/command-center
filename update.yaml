@@ -1,0 +1,11 @@
+# ==============================================================================
+#  Command Center v26.12.1 — Self-Update Configuration (update.yaml)
+# ==============================================================================
+#  Point this file to your own GitHub repository or fork so --check-update and
+#  --update track your custom release branch automatically.
+
+ENABLED: true                 # Enable or disable update checks (true / false)
+REPO_URL: "git@github.com:FranticG/command-center.git"                  # GitHub repo URL (e.g. "https://github.com"); blank = use existing git origin
+REMOTE: "origin"              # Git remote name (default: "origin")
+BRANCH: ""                    # Target branch (e.g. "main"); blank = auto-detect current branch
+AUTO_BACKUP: true             # Create tar.gz snapshot in backups/ before pulling updates (true / false)

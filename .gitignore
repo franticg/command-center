@@ -1,0 +1,13 @@
+# Private vaults, trash, caches & local overrides
+vault/ssh/*
+!vault/ssh/.gitkeep
+vault/api/*
+!vault/api/.gitkeep
+vault/*.fish
+vault/*.sh
+.trash/
+__pycache__/
+*.pyc
+*.bak
+*.log
+lib/auth-gate.fish

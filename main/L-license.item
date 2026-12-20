@@ -1,0 +1,31 @@
+#!/usr/bin/env fish
+# --- MENU INIT ---
+# KEY=L
+# NAME=License
+# ICON=📜
+# DESC=View PolyForm Noncommercial 1.0.0 License & attribution
+# SCRIPT=self
+# WORKDIR=$HOMEDIR
+# SSH=
+# SORT=
+# SHOWIN=
+# HIDDEN=false
+# GLOBAL=false
+# CASELOCK=true
+# AUTH=
+# --- END INIT ---
+
+# --- INFO ---
+# Author=Joseph West (FranticG)
+# License=PolyForm-Noncommercial-1.0.0
+# Notes=Press [H] to hide or [Del] to remove this item anytime
+# --- END INFO ---
+
+set -l su_root (dirname (dirname (status filename)))
+if type -q less
+    less "$su_root/LICENSE" "$su_root/THIRD_PARTY_LICENSES.md"
+else
+    cat "$su_root/LICENSE"
+    echo ""
+    cat "$su_root/THIRD_PARTY_LICENSES.md"
+end

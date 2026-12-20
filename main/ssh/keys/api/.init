@@ -1,0 +1,14 @@
+# --- SUBMENU .init ---
+KEY=P
+NAME=API Keys
+ICON=🛡️
+DESC=Encrypted API keys & shell environment variable exporter
+SCRIPT=main/ssh/keys/api
+WORKDIR=vault/api
+SSH=
+SORT=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=

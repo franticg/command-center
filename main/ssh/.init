@@ -1,0 +1,14 @@
+# --- SUBMENU .init ---
+KEY=S
+NAME=SSH & Keys
+ICON=🔑
+DESC=One-key SSH hosts, SSH keys & encrypted API key vault
+SCRIPT=main/ssh
+WORKDIR=~/.ssh
+SSH=
+SORT=
+SHOWIN=
+HIDDEN=
+GLOBAL=true
+CASELOCK=true
+AUTH=

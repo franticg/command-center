@@ -1,0 +1,24 @@
+#!/usr/bin/env fish
+# --- MENU INIT ---
+# KEY=*
+# NAME=Config Snapshot
+# ICON=📦
+# DESC=Create timestamped tar.gz backup of Command Center configs & menus
+# SCRIPT=self
+# WORKDIR=$HOMEDIR/backups
+# SSH=
+# SORT=
+# SHOWIN=
+# HIDDEN=false
+# GLOBAL=false
+# CASELOCK=true
+# AUTH=
+# --- END INIT ---
+
+set -l su_root (dirname (dirname (dirname (status filename))))
+set -l out_dir "$su_root/backups"
+mkdir -p "$out_dir"
+set -l ts (date "+%Y%m%d_%H%M%S")
+set -l archive "$out_dir/command-center-backup-$ts.tar.gz"
+tar -czf "$archive" -C "$su_root" config.yaml global_keys main modules templates
+echo "✅ Backup archive created: $archive"

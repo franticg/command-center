@@ -1,0 +1,1156 @@
+#!/usr/bin/env python3
+import argparse, datetime, hashlib, json, os, pathlib, shlex, shutil, subprocess, sys, termios, tty
+
+DEFAULT_HOMEDIR = pathlib.Path(__file__).resolve().parent
+APP_VERSION = "26.12.1"
+ESC = chr(27)
+NL = chr(10)
+
+C = {
+    "reset": ESC + "[0m",
+    "bold": ESC + "[1m",
+    "rev": ESC + "[7m",
+    "brblack": ESC + "[1;90m",
+    "brred": ESC + "[1;91m",
+    "green": ESC + "[1;32m",
+    "yellow": ESC + "[1;33m",
+    "bryellow": ESC + "[1;93m",
+    "brblue": ESC + "[1;94m",
+    "brcyan": ESC + "[1;96m",
+    "white": ESC + "[1;37m",
+    "brwhite": ESC + "[1;97m",
+}
+
+def load_config(config_path: pathlib.Path) -> dict:
+    cfg = {
+        "APP_NAME": "Command Center",
+        "APP_VERSION": APP_VERSION,
+        "HOMEDIR": "",
+        "EDITOR": "",
+        "FILEMAN": "",
+        "PER_PAGE_LISTING": 9,
+        "SORT": "alpha",
+        "BORDER_COLOR": "brblue",
+        "CACHE_ENABLED": True,
+        "CACHE_DIR": "",
+        "AUDIT_LOG": "",
+        "AUTH_HOOK": "",
+    }
+    if not config_path.is_file():
+        return cfg
+
+    for raw in config_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        key = k.strip().upper()
+        val = v.strip()
+        if val and val[0] in (chr(34), chr(39)):
+            q = val[0]
+            end_q = val.find(q, 1)
+            val = val[1:end_q] if end_q != -1 else val[1:]
+        elif "#" in val:
+            val = val.split("#", 1)[0].strip()
+
+        if key == "PER_PAGE_LISTING":
+            try:
+                cfg[key] = max(1, min(9, int(val)))
+            except ValueError:
+                pass
+        elif key == "CACHE_ENABLED":
+            cfg[key] = val.lower() in ("true", "1", "yes", "on")
+        elif key in cfg:
+            cfg[key] = val
+
+    return cfg
+
+def resolve_paths(cfg: dict) -> dict:
+    raw_home = cfg.get("HOMEDIR", "").strip()
+    homedir = pathlib.Path(os.path.expanduser(raw_home)).resolve() if raw_home else DEFAULT_HOMEDIR
+
+    raw_cache = cfg.get("CACHE_DIR", "").strip()
+    if raw_cache:
+        cache_dir = pathlib.Path(os.path.expanduser(raw_cache.replace("$HOMEDIR", str(homedir))))
+    else:
+        xdg_cache = os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache"))
+        cache_dir = pathlib.Path(xdg_cache) / "command-center"
+
+    raw_audit = cfg.get("AUDIT_LOG", "").strip()
+    if raw_audit:
+        audit_log = pathlib.Path(os.path.expanduser(raw_audit.replace("$HOMEDIR", str(homedir))))
+    else:
+        xdg_state = os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))
+        audit_log = pathlib.Path(xdg_state) / "command-center-audit.log"
+
+    raw_auth = cfg.get("AUTH_HOOK", "").strip()
+    auth_hook = os.path.expanduser(raw_auth.replace("$HOMEDIR", str(homedir))) if raw_auth else ""
+
+    return {
+        "HOMEDIR": homedir,
+        "CACHE_DIR": cache_dir,
+        "AUDIT_LOG": audit_log,
+        "AUTH_HOOK": auth_hook,
+    }
+
+def detect_editor(cfg: dict) -> list:
+    ed = cfg.get("EDITOR", "").strip() or os.environ.get("EDITOR", "").strip()
+    if not ed:
+        for cand in ("nano", "micro", "vim", "vi"):
+            if shutil.which(cand):
+                ed = cand
+                break
+    return shlex.split(ed) if ed else ["vi"]
+
+def detect_fileman(cfg: dict) -> list:
+    fm = cfg.get("FILEMAN", "").strip()
+    if not fm:
+        for cand in ("lf", "yazi", "ranger", "mc", "xdg-open"):
+            if shutil.which(cand):
+                fm = cand
+                break
+    return shlex.split(fm) if fm else []
+
+def expand_vars(text: str, homedir: pathlib.Path) -> str:
+    if not text:
+        return ""
+    s = os.path.expanduser(text.replace("$HOMEDIR", str(homedir)).replace("$SU_ROOT", str(homedir)))
+    p = pathlib.Path(s)
+    if not p.is_absolute() and ("/" in s or (homedir / p).exists()):
+        return str((homedir / p).resolve())
+    return s
+
+def log_audit(audit_log: pathlib.Path, status_tag: str, action: str, detail: str = ""):
+    try:
+        audit_log.parent.mkdir(parents=True, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        user = os.environ.get("USER", "user")
+        entry = f"[{ts}] [{status_tag}] user={user} action={action!r} detail={detail!r}" + NL
+        with audit_log.open("a", encoding="utf-8") as fh:
+            fh.write(entry)
+        os.chmod(audit_log, 0o600)
+    except OSError:
+        pass
+
+def compute_tree_signature(homedir: pathlib.Path, config_path: pathlib.Path) -> str:
+    sig_items = []
+    for tracked in (config_path, homedir / "global_keys"):
+        if tracked.is_file():
+            st = tracked.stat()
+            sig_items.append(f"{tracked.name}:{st.st_mtime_ns}:{st.st_size}")
+
+    main_root = homedir / "main"
+    if main_root.is_dir():
+        for root, dirs, files in os.walk(main_root):
+            dirs.sort()
+            files.sort()
+            r_path = pathlib.Path(root)
+            rel = str(r_path.relative_to(homedir))
+            sig_items.append(f"d:{rel}:{r_path.stat().st_mtime_ns}")
+            for fn in files:
+                if fn == ".init" or fn.endswith(".item"):
+                    fp = r_path / fn
+                    st = fp.stat()
+                    sig_items.append(f"f:{rel}/{fn}:{st.st_mtime_ns}:{st.st_size}")
+
+    return hashlib.sha256("|".join(sig_items).encode()).hexdigest()[:20]
+
+def sort_entries(entries: list, mode: str) -> list:
+    mode = (mode or "alpha").strip().lower()
+    if mode == "folders_first":
+        return sorted(entries, key=lambda e: (0 if e.get("is_folder") else 1, e.get("name", "").lower()))
+    if mode == "items_first":
+        return sorted(entries, key=lambda e: (1 if e.get("is_folder") else 0, e.get("name", "").lower()))
+    return sorted(entries, key=lambda e: e.get("name", "").lower())
+
+def build_or_load_registry(homedir: pathlib.Path, cfg: dict, paths: dict, config_path: pathlib.Path, verify_mod) -> dict:
+    cache_dir = paths["CACHE_DIR"]
+    cache_enabled = cfg.get("CACHE_ENABLED", True)
+    sig = compute_tree_signature(homedir, config_path)
+    cache_file = cache_dir / "registry-cache.json"
+
+    if cache_enabled and cache_file.is_file():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if cached.get("sig") == sig:
+                return cached
+        except Exception:
+            pass
+
+    main_root = homedir / "main"
+    submenus = {}
+    delegated = {}
+    hidden_items = []
+
+    dirs_to_scan = [main_root] + sorted(p for p in main_root.rglob("*") if p.is_dir()) if main_root.is_dir() else []
+
+    for d in dirs_to_scan:
+        init_f = d / ".init"
+        if not init_f.is_file():
+            continue
+
+        rel_dir = str(d.relative_to(homedir))
+        ok, err, meta = verify_mod.verify_file(init_f, parent_workdir=str(d), homedir=homedir)
+        if not ok:
+            meta = {
+                "file": ".init",
+                "path": str(init_f),
+                "rel_path": str(init_f.relative_to(homedir)),
+                "key": "!",
+                "is_auto": False,
+                "is_global": False,
+                "is_hidden": False,
+                "is_folder": True,
+                "showin": "",
+                "icon": "⚠️",
+                "name": f"BROKEN ({d.name})",
+                "desc": err.split("|", 1)[0],
+                "script": f"menu {rel_dir}",
+                "workdir": str(d),
+                "ssh": "",
+                "sort": "",
+                "auth": "",
+                "info": {},
+                "ok": False,
+                "err": err,
+            }
+        else:
+            meta["ok"] = True
+            meta["err"] = ""
+            meta["is_folder"] = True
+            meta["rel_path"] = str(init_f.relative_to(homedir))
+
+        submenus[rel_dir] = {
+            "init": meta,
+            "folders": [],
+            "items": [],
+            "all": None,
+        }
+
+        if d != main_root:
+            parent_rel = str(d.parent.relative_to(homedir))
+            if meta.get("is_hidden"):
+                hidden_items.append(meta)
+            elif meta.get("showin"):
+                delegated.setdefault(meta["showin"], []).append(meta)
+            elif parent_rel in submenus:
+                submenus[parent_rel]["folders"].append(meta)
+
+        for item_f in sorted(d.glob("*.item")):
+            i_ok, i_err, i_meta = verify_mod.verify_file(
+                item_f,
+                parent_workdir=meta.get("workdir", str(d)),
+                parent_ssh=meta.get("ssh", ""),
+                homedir=homedir,
+            )
+            if not i_ok:
+                i_meta = {
+                    "file": item_f.name,
+                    "path": str(item_f),
+                    "rel_path": str(item_f.relative_to(homedir)),
+                    "key": "*",
+                    "is_auto": True,
+                    "is_global": False,
+                    "is_hidden": False,
+                    "is_folder": False,
+                    "showin": "",
+                    "icon": "⚠️",
+                    "name": f"BROKEN ({item_f.stem})",
+                    "desc": i_err.split("|", 1)[0],
+                    "script": "",
+                    "workdir": meta.get("workdir", str(d)),
+                    "ssh": meta.get("ssh", ""),
+                    "sort": "",
+                    "auth": "",
+                    "info": {},
+                    "ok": False,
+                    "err": i_err,
+                }
+            else:
+                i_meta["ok"] = True
+                i_meta["err"] = ""
+                i_meta["is_folder"] = False
+                i_meta["rel_path"] = str(item_f.relative_to(homedir))
+
+            if i_meta.get("is_hidden"):
+                hidden_items.append(i_meta)
+                continue
+            if item_f.name == "A-all.item":
+                submenus[rel_dir]["all"] = i_meta
+            elif i_meta.get("showin"):
+                delegated.setdefault(i_meta["showin"], []).append(i_meta)
+            else:
+                submenus[rel_dir]["items"].append(i_meta)
+
+    for target_dir, extra_entries in delegated.items():
+        if target_dir in submenus:
+            for entry in extra_entries:
+                if entry.get("is_folder"):
+                    submenus[target_dir]["folders"].append(entry)
+                else:
+                    submenus[target_dir]["items"].append(entry)
+
+    global_sort = cfg.get("SORT", "alpha")
+    for rel_dir, bucket in submenus.items():
+        menu_sort = bucket["init"].get("sort") or global_sort
+        combined = bucket["folders"] + bucket["items"]
+        if rel_dir == "main":
+            combined = [
+                e for e in combined
+                if not (
+                    e.get("script") == "menu main/special"
+                    and len(submenus.get("main/special", {}).get("folders", [])) == 0
+                    and len(submenus.get("main/special", {}).get("items", [])) == 0
+                )
+            ]
+        bucket["entries"] = sort_entries(combined, menu_sort)
+
+    reg = {
+        "sig": sig,
+        "submenus": submenus,
+        "hidden": sort_entries(hidden_items, "alpha"),
+    }
+
+    if cache_enabled:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            os.chmod(cache_dir, 0o700)
+            cache_file.write_text(json.dumps(reg), encoding="utf-8")
+        except OSError:
+            pass
+
+    return reg
+
+def read_key_exact() -> str:
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        raw = os.read(fd, 16)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+    if not raw:
+        return "QUIT"
+    if raw in (b"", b"", b"", b""):
+        return "BACKSPACE"
+    if raw in (b"[A", b"OA"):
+        return "UP"
+    if raw in (b"[B", b"OB"):
+        return "DOWN"
+    if raw in (b"[C", b"OC"):
+        return "RIGHT"
+    if raw in (b"[D", b"OD"):
+        return "LEFT"
+    if raw in (b"[3~",):
+        return "DELETE"
+    if raw.startswith(b""):
+        return "ESC"
+
+    b = raw[0]
+    if b == 3:
+        return "QUIT"
+    if b == 26:
+        return "UNDO"
+    if b in (10, 13):
+        return "ENTER"
+    if b in (8, 127):
+        return "BACKSPACE"
+    return chr(b)
+
+def check_auth(entry: dict, paths: dict) -> bool:
+    auth_mode = entry.get("auth", "").strip().lower()
+    if not auth_mode:
+        return True
+
+    label = entry.get("name", "Action")
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    sys.stdout.flush()
+
+    if auth_mode == "confirm":
+        print(f"{C['bryellow']}⚠️  Confirmation Required: {label}{C['reset']}" + NL)
+        ans = input("Proceed with this action? [y/N]: ").strip().lower()
+        ok = ans in ("y", "yes")
+        log_audit(paths["AUDIT_LOG"], "AUTHORIZED" if ok else "DENIED", label, "confirm")
+        return ok
+
+    if auth_mode == "sudo":
+        print(f"{C['bryellow']}🔐 Sudo Verification Required: {label}{C['reset']}" + NL)
+        subprocess.run(["sudo", "-k"])
+        ok = subprocess.run(["sudo", "-v"]).returncode == 0
+        log_audit(paths["AUDIT_LOG"], "AUTHORIZED" if ok else "DENIED", label, "sudo")
+        return ok
+
+    hook = paths.get("AUTH_HOOK", "")
+    if hook and pathlib.Path(hook).is_file() and os.access(hook, os.X_OK):
+        return subprocess.run([hook, label]).returncode == 0
+
+    print(f"{C['bryellow']}🔐 Privileged Action Confirmation ({auth_mode}): {label}{C['reset']}")
+    print(f"{C['brblack']}(Tip: Set AUTH_HOOK in config.yaml to bind a hardware Smart Card / PIN script){C['reset']}" + NL)
+    ans = input("Authorize execution? [y/N]: ").strip().lower()
+    ok = ans in ("y", "yes")
+    log_audit(paths["AUDIT_LOG"], "AUTHORIZED" if ok else "DENIED", label, f"fallback:{auth_mode}")
+    return ok
+
+def open_context_terminal(homedir: pathlib.Path, wdir: str, ssh_target: str):
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    sys.stdout.flush()
+    resolved_dir = expand_vars(wdir, homedir) if wdir else str(homedir)
+    if not ssh_target and not pathlib.Path(resolved_dir).is_dir():
+        resolved_dir = str(homedir)
+
+    if ssh_target:
+        print(f"{C['green']}💻 Remote SSH Terminal -> {ssh_target} ({resolved_dir}){C['reset']}")
+        print(f"{C['brblack']}Type 'exit' or press Ctrl+D to return to menu{C['reset']}" + NL)
+        remote_cmd = f"cd {shlex.quote(resolved_dir)} 2>/dev/null; exec $SHELL -l"
+        subprocess.run(["ssh", "-t", ssh_target, remote_cmd])
+    else:
+        print(f"{C['green']}💻 Local Terminal — Working Dir: {resolved_dir}{C['reset']}")
+        print(f"{C['brblack']}Type 'exit' or press Ctrl+D to return to menu{C['reset']}" + NL)
+        shell_bin = os.environ.get("SHELL", "/bin/sh")
+        subprocess.run([shell_bin], cwd=resolved_dir)
+
+def open_context_fileman(homedir: pathlib.Path, cfg: dict, wdir: str, ssh_target: str):
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    sys.stdout.flush()
+    resolved_dir = expand_vars(wdir, homedir) if wdir else str(homedir)
+    if not ssh_target and not pathlib.Path(resolved_dir).is_dir():
+        resolved_dir = str(homedir)
+
+    fm_argv = detect_fileman(cfg)
+    fm_name = fm_argv[0] if fm_argv else "lf"
+
+    if ssh_target:
+        print(f"{C['brcyan']}📂 Remote Fileman -> {ssh_target} ({resolved_dir}){C['reset']}" + NL)
+        remote_cmd = (
+            f"cd {shlex.quote(resolved_dir)} 2>/dev/null; "
+            f"if command -v {shlex.quote(fm_name)} >/dev/null 2>&1; then exec {shlex.quote(fm_name)}; "
+            f"elif command -v lf >/dev/null 2>&1; then exec lf; "
+            f"elif command -v mc >/dev/null 2>&1; then exec mc; "
+            f"else echo 'No CLI fileman on remote host — opening shell...'; exec $SHELL -l; fi"
+        )
+        subprocess.run(["ssh", "-t", ssh_target, remote_cmd])
+    else:
+        if not fm_argv:
+            print(f"{C['brred']}⚠️  No CLI file manager found.{C['reset']}")
+            print("Install 'lf' (recommended), 'yazi', or 'ranger', or set FILEMAN in config.yaml." + NL)
+            print(f"{C['brblack']}Press any key to return...{C['reset']}", end="", flush=True)
+            read_key_exact()
+            return
+        subprocess.run(fm_argv + [resolved_dir], cwd=resolved_dir)
+
+def show_info_card(entry: dict, homedir: pathlib.Path, cfg: dict):
+    while True:
+        sys.stdout.write(ESC + "[H" + ESC + "[J")
+        print(f"{C['brcyan']}ℹ️  Item Info Card — {entry.get('icon', '🔹')} {entry.get('name', '')}{C['reset']}")
+        print(f"{C['brblack']}" + "─" * 84 + f"{C['reset']}")
+        print(f"  • File Path   : {entry.get('rel_path', entry.get('path', ''))}")
+        print(f"  • Hotkey      : {entry.get('key', '*')}")
+        print(f"  • Description : {entry.get('desc') or '(none)'}")
+        print(f"  • Script      : {entry.get('script') or 'self'}")
+        print(f"  • Workdir     : {entry.get('workdir') or '(inherited)'}")
+        print(f"  • SSH Target  : {entry.get('ssh') or '(local)'}")
+        print(f"  • Auth Gate   : {entry.get('auth') or '(none)'}")
+
+        info_block = entry.get("info", {})
+        if info_block:
+            print(NL + f"{C['bryellow']}  ── Custom Notes & Metadata (# --- INFO ---) ──{C['reset']}")
+            for k, v in info_block.items():
+                print(f"  • {k:<14}: {v}")
+        else:
+            print(NL + f"{C['brblack']}  (No # --- INFO --- notes block in this file yet — press [E] to add notes){C['reset']}")
+
+        print(f"{NL}{C['brblack']}" + "─" * 84 + f"{C['reset']}")
+        print(f"{C['brwhite']}  [E] Edit in $EDITOR    [Backspace / Esc / Enter] Return{C['reset']}", end="", flush=True)
+        k = read_key_exact()
+        if k in ("e", "E"):
+            edit_entry_file(entry, cfg)
+            return
+        if k in ("BACKSPACE", "ESC", "ENTER", "q", "Q", "i", "I"):
+            return
+
+def edit_entry_file(entry: dict, cfg: dict):
+    target_path = entry.get("path", "")
+    if not target_path or not pathlib.Path(target_path).is_file():
+        return
+    ed_argv = detect_editor(cfg)
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    sys.stdout.flush()
+    subprocess.run(ed_argv + [target_path])
+
+def toggle_hidden_flag(entry: dict):
+    target_path = pathlib.Path(entry.get("path", ""))
+    if not target_path.is_file():
+        return
+    lines = target_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    new_lines = []
+    updated = False
+    has_block = any("# --- MENU INIT ---" in ln for ln in lines)
+
+    for ln in lines:
+        stripped = ln.strip()
+        clean = stripped[1:].strip() if (has_block and stripped.startswith("#") and not stripped.startswith("# ---")) else stripped
+        if clean.upper().startswith("HIDDEN="):
+            cur = clean.split("=", 1)[1].strip().lower()
+            new_val = "false" if cur in ("true", "1", "yes", "on") else "true"
+            prefix = "# " if (has_block and stripped.startswith("#")) else ""
+            new_lines.append(f"{prefix}HIDDEN={new_val}")
+            updated = True
+        else:
+            if has_block and stripped == "# --- END INIT ---" and not updated:
+                new_lines.append("# HIDDEN=true")
+                updated = True
+            new_lines.append(ln)
+
+    if not updated:
+        new_lines.append("HIDDEN=true")
+
+    target_path.write_text(NL.join(new_lines) + NL, encoding="utf-8")
+
+def trash_entry(entry: dict, homedir: pathlib.Path, paths: dict):
+    target_path = pathlib.Path(entry.get("path", ""))
+    if not target_path.exists():
+        return
+
+    is_folder = entry.get("is_folder", False)
+    move_target = target_path.parent if (is_folder and target_path.name == ".init") else target_path
+    if move_target == homedir / "main":
+        return
+
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    print(f"{C['brred']}⚠️  CONFIRM DELETE: {entry.get('icon', '')} {entry.get('name', move_target.name)}{C['reset']}")
+    print(f"  • Target : {move_target.relative_to(homedir)}")
+    print("  • Safety : Item will be moved to .trash/ (press [Ctrl+Z] anytime to undo)" + NL)
+    ans = input("Are you sure you want to delete this item? [y/N]: ").strip().lower()
+    if ans not in ("y", "yes"):
+        return
+
+    if not check_auth(entry, paths):
+        return
+
+    trash_dir = homedir / ".trash"
+    trash_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    rel_encoded = str(move_target.relative_to(homedir)).replace("/", "__")
+    trashed_path = trash_dir / f"{ts}--{rel_encoded}"
+    shutil.move(str(move_target), str(trashed_path))
+    log_audit(paths["AUDIT_LOG"], "TRASHED", entry.get("name", move_target.name), str(trashed_path))
+
+def undo_last_trash(homedir: pathlib.Path, paths: dict):
+    trash_dir = homedir / ".trash"
+    if not trash_dir.is_dir():
+        return
+    trashed = sorted(trash_dir.iterdir(), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+    if not trashed:
+        sys.stdout.write(ESC + "[H" + ESC + "[J")
+        print(f"{C['bryellow']}ℹ️  Trash is empty — nothing to undo.{C['reset']}" + NL)
+        print(f"{C['brblack']}Press any key to return...{C['reset']}", end="", flush=True)
+        read_key_exact()
+        return
+
+    latest = trashed[0]
+    if "--" not in latest.name:
+        return
+    _, rel_encoded = latest.name.split("--", 1)
+    restore_dest = homedir / rel_encoded.replace("__", "/")
+
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    print(f"{C['green']}↩️  Undo Delete — Restore from Trash{C['reset']}")
+    print(f"  • Item : {restore_dest.relative_to(homedir)}" + NL)
+    ans = input("Restore this item now? [Y/n]: ").strip().lower()
+    if ans in ("", "y", "yes"):
+        restore_dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(latest), str(restore_dest))
+        log_audit(paths["AUDIT_LOG"], "RESTORED", str(restore_dest.relative_to(homedir)), str(latest))
+
+def create_from_template(homedir: pathlib.Path, current_rel_dir: str, cfg: dict):
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    print(f"{C['brcyan']}➕ Create New Plugin from Template (in {current_rel_dir}/){C['reset']}")
+    print(f"{C['brblack']}" + "─" * 84 + f"{C['reset']}")
+    print("  1) New Menu Item (*.item)")
+    print("  2) New Submenu Folder (.init)")
+    print("  0) Cancel" + NL)
+    choice = input("Select type [1/2/0]: ").strip()
+    if choice not in ("1", "2"):
+        return
+
+    name = input("Display Name (NAME=): ").strip()
+    if not name:
+        return
+    key = input("Hotkey (KEY=, default '*' for 1-9 auto-number): ").strip() or "*"
+    icon = input(f"Icon (ICON=, default {'🔹' if choice == '1' else '📁'}): ").strip() or ("🔹" if choice == "1" else "📁")
+    desc = input("Description (DESC=, optional): ").strip()
+    wdir = input("Working Directory (WORKDIR=, optional): ").strip()
+    ssh_t = input("SSH Target user@host (SSH=, optional): ").strip()
+
+    slug = "".join(c if (c.isalnum() or c in "-_") else "-" for c in name.lower()).strip("-") or "custom"
+    target_dir = homedir / current_rel_dir
+
+    if choice == "1":
+        script_val = input("Script path or command (SCRIPT=, blank = 'self'): ").strip()
+        dest_file = target_dir / f"{slug}.item"
+        lines_out = [
+            "#!/usr/bin/env fish",
+            "# --- MENU INIT ---",
+            f"# KEY={key}",
+            f"# NAME={name}",
+            f"# ICON={icon}",
+            f"# DESC={desc}",
+            f"# SCRIPT={script_val}",
+            f"# WORKDIR={wdir}",
+            f"# SSH={ssh_t}",
+            "# SORT=",
+            "# SHOWIN=",
+            "# HIDDEN=false",
+            "# GLOBAL=false",
+            "# CASELOCK=true",
+            "# AUTH=",
+            "# --- END INIT ---",
+            "",
+            "# --- INFO ---",
+            "# Website=",
+            "# Account=",
+            "# Notes=",
+            "# --- END INFO ---",
+            "",
+            f"echo {name!r}",
+        ]
+        content = NL.join(lines_out) + NL
+        dest_file.write_text(content, encoding="utf-8")
+        dest_file.chmod(0o755)
+        created = dest_file
+    else:
+        sub_dir = target_dir / slug
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        dest_file = sub_dir / ".init"
+        content = (
+            "# --- SUBMENU .init ---" + NL +
+            f"KEY={key}" + NL +
+            f"NAME={name}" + NL +
+            f"ICON={icon}" + NL +
+            f"DESC={desc}" + NL +
+            f"SCRIPT=menu {current_rel_dir}/{slug}" + NL +
+            f"WORKDIR={wdir}" + NL +
+            f"SSH={ssh_t}" + NL +
+            "SORT=" + NL +
+            "SHOWIN=" + NL +
+            "HIDDEN=false" + NL +
+            "GLOBAL=false" + NL +
+            "CASELOCK=true" + NL +
+            "AUTH=" + NL
+        )
+        dest_file.write_text(content, encoding="utf-8")
+        created = dest_file
+
+    print(f"{NL}{C['green']}✅ Created: {created.relative_to(homedir)}{C['reset']}")
+    ed_ans = input("Open in $EDITOR now? [Y/n]: ").strip().lower()
+    if ed_ans in ("", "y", "yes"):
+        subprocess.run(detect_editor(cfg) + [str(created)])
+
+def run_script_target(script_str: str, item_path: str, workdir: str, homedir: pathlib.Path, cfg: dict = None):
+    sys.stdout.write(ESC + "[H" + ESC + "[J")
+    sys.stdout.flush()
+    cwd = expand_vars(workdir, homedir) if workdir else str(homedir)
+    if not pathlib.Path(cwd).is_dir():
+        cwd = str(homedir)
+
+    err_title = ""
+    err_detail = ""
+    rc = 0
+
+    try:
+        if not script_str or script_str == "self":
+            argv = [item_path]
+        else:
+            expanded = expand_vars(script_str, homedir)
+            argv = [os.path.expanduser(a) for a in shlex.split(expanded)]
+            if argv and not pathlib.Path(argv[0]).is_absolute() and "/" in argv[0]:
+                argv[0] = str((homedir / argv[0]).resolve())
+        proc = subprocess.run(argv, cwd=cwd)
+        rc = proc.returncode
+        if rc != 0:
+            err_title = f"Script Exited With Non-Zero Status (Exit Code {rc})"
+            err_detail = f"Command: {' '.join(argv)}"
+    except KeyboardInterrupt:
+        rc = 130
+        err_title = "Execution Interrupted (Ctrl+C)"
+        err_detail = "Running script was aborted by user; Command Center session preserved."
+    except PermissionError as exc:
+        rc = 126
+        err_title = "Permission Denied (Missing +x Execute Permission)"
+        err_detail = f"{exc} — Run chmod +x on target script or press [E] to inspect."
+    except FileNotFoundError as exc:
+        rc = 127
+        err_title = "Target Executable or Interpreter Not Found"
+        err_detail = str(exc)
+    except ValueError as exc:
+        rc = 2
+        err_title = "Malformed Command / Unclosed Quote in SCRIPT="
+        err_detail = str(exc)
+    except Exception as exc:
+        rc = 1
+        err_title = f"Unexpected Runtime Error ({type(exc).__name__})"
+        err_detail = str(exc)
+
+    if rc != 0:
+        print(f"{NL}{C['brred']}╔" + "═" * 82 + f"╗{C['reset']}")
+        print(f"{C['brred']}║ ⚠️  {err_title:<77}║{C['reset']}")
+        print(f"{C['brred']}╚" + "═" * 82 + f"╝{C['reset']}")
+        if err_detail:
+            print(f"  {C['bryellow']}Detail:{C['reset']} {err_detail}")
+        can_edit = bool(cfg and item_path and pathlib.Path(item_path).is_file())
+        if can_edit:
+            print(f"{NL}{C['brwhite']}  [E] Edit script in $EDITOR    [Any other key] Return to menu{C['reset']}", end="", flush=True)
+            k = read_key_exact()
+            if k in ("e", "E"):
+                edit_entry_file({"path": item_path}, cfg)
+            return
+
+    print(f"{NL}{C['brblack']}Press any key to return...{C['reset']}", end="", flush=True)
+    read_key_exact()
+
+def execute_entry(entry: dict, homedir: pathlib.Path, cfg: dict, paths: dict, config_path: pathlib.Path, verify_mod, bcol: str):
+    if not entry.get("ok", True):
+        parts = entry.get("err", "").split("|")
+        sys.stdout.write(ESC + "[H" + ESC + "[J")
+        print(f"{C['brred']}⚠️  Verification Error: {entry.get('file')}{C['reset']}")
+        print(f"  • Code       : {parts[0]}")
+        if len(parts) > 1:
+            print(f"  • Summary    : {parts[1]}")
+        if len(parts) > 2:
+            print(f"  • Diagnostic : {parts[2]}")
+        print(f"{NL}{C['brwhite']}  [E] Edit file in $EDITOR    [Any other key] Return{C['reset']}", end="", flush=True)
+        k = read_key_exact()
+        if k in ("e", "E"):
+            edit_entry_file(entry, cfg)
+        return
+
+    if not check_auth(entry, paths):
+        print(f"{NL}{C['brblack']}Press any key to return...{C['reset']}", end="", flush=True)
+        read_key_exact()
+        return
+
+    sc = entry.get("script", "").strip()
+    if sc.startswith("menu "):
+        target_dir = sc[5:].strip().strip("/")
+        run_menu(target_dir, homedir, cfg, paths, config_path, verify_mod, is_root=False, bcol=bcol)
+    else:
+        run_script_target(sc, entry["path"], entry.get("workdir", ""), homedir, cfg)
+
+def truncate_to_cols(text: str, max_cols: int) -> str:
+    if max_cols <= 1:
+        return ""
+    import unicodedata
+    w = 0
+    out = []
+    for ch in text:
+        cw = 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        if w + cw > max_cols - 1:
+            return "".join(out).rstrip() + "…"
+        out.append(ch)
+        w += cw
+    return text
+
+def render_screen(
+    app_name: str,
+    title: str,
+    icon: str,
+    bcol: str,
+    is_root: bool,
+    page: int,
+    total_pages: int,
+    page_items: list,
+    has_all: bool,
+    sel_idx: int,
+    empty_hint: str,
+) -> dict:
+    cols, rows = shutil.get_terminal_size((100, 30))
+    width = 84
+    body_rows = max(1, len(page_items))
+    height = 7 + body_rows
+    pad_left = max(0, (cols - width) // 2)
+    pad_top = max(0, (rows - height) // 2)
+    margin = " " * pad_left
+    rcol = pad_left + width
+    bc = C.get(bcol, C["brblue"])
+    rst = C["reset"]
+
+    right_lbl = f"{title}  [Page {page}/{total_pages}]" if total_pages > 1 else title
+    tcol = rcol - len(right_lbl) - 6
+
+    out = [ESC + "[H" + ESC + "[J"]
+    if pad_top > 0:
+        out.append(NL * pad_top)
+
+    out.append(f"{margin}{bc}╔" + "═" * (width - 2) + f"╗{rst}" + NL)
+    out.append(f"{margin}{bc}║  {C['brwhite']}🐧  {app_name}{ESC}[{tcol}G{bc}{icon}  {right_lbl}{ESC}[{rcol}G║{rst}" + NL)
+    out.append(f"{margin}{bc}╠" + "═" * (width - 2) + f"╣{rst}" + NL)
+
+    keymap = {}
+    if not page_items:
+        out.append(f"{margin}{bc}║  {C['brblack']}{empty_hint}{ESC}[{rcol}G{bc}║{rst}" + NL)
+    else:
+        auto_slot = 1
+        for idx, it in enumerate(page_items):
+            if it.get("is_auto"):
+                dkey = str(auto_slot)
+                auto_slot += 1
+            else:
+                dkey = it["key"]
+            keymap[dkey] = it
+            is_sel = idx == sel_idx
+            ptr = "▸" if is_sel else " "
+            hi = C["rev"] if is_sel else ""
+
+            if it.get("ok", True):
+                lbl = f"{ptr}{dkey}) {it['icon']} {it['name']:<15}"
+                full_line = f"{lbl} - {it['desc']}" if it.get("desc") else lbl
+                full_line = truncate_to_cols(full_line, width - 5)
+                out.append(f"{margin}{bc}║  {hi}{C['brwhite']}{full_line}{rst}{ESC}[{rcol}G{bc}║{rst}" + NL)
+            else:
+                lbl = f"{ptr}{dkey}) ⚠️  {it['name']:<15}"
+                out.append(f"{margin}{bc}║  {hi}{C['brred']}{lbl} - {it['desc']}{rst}{ESC}[{rcol}G{bc}║{rst}" + NL)
+
+    out.append(f"{margin}{bc}╠" + "═" * (width - 2) + f"╣{rst}" + NL)
+
+    ac = C["bryellow"] if has_all else C["brblack"]
+    out.append(
+        f"{margin}{bc}║  {ac}A)  All{C['white']}  E) ✏️ Edit{C['brcyan']}  F) 📂 Fileman"
+        f"{C['white']}  I) ℹ️ Info{C['brblue']}  M) 📘 Man{C['yellow']}  S) 🔑 SSH{C['green']}  T) 💻 Term{ESC}[{rcol}G{bc}║{rst}" + NL
+    )
+
+    back_c = C["brblack"] if is_root else C["brwhite"]
+    back_t = "[Backspace] - Root" if is_root else "[Backspace] - Back"
+    page_c = C["bryellow"] if total_pages > 1 else C["brblack"]
+    mid_col = rcol - 48
+    quit_col = rcol - 10
+    out.append(
+        f"{margin}{bc}║  {back_c}{back_t}{ESC}[{mid_col}G{page_c}◀️  < / >  ▶️"
+        f"{ESC}[{quit_col}G{C['brred']}Q) Quit{ESC}[{rcol}G{bc}║{rst}" + NL
+    )
+    out.append(f"{margin}{bc}╚" + "═" * (width - 2) + f"╝{rst}" + NL + NL)
+    out.append(
+        f"{margin}{C['brblack']}  Arrows/Enter | [+] New | [H] Hide | [Del] Delete | [Ctrl+Z] Undo | [Q] Quit: {rst}"
+    )
+
+    sys.stdout.write("".join(out))
+    sys.stdout.flush()
+    return keymap
+
+def run_menu(
+    rel_dir: str,
+    homedir: pathlib.Path,
+    cfg: dict,
+    paths: dict,
+    config_path: pathlib.Path,
+    verify_mod,
+    is_root: bool = False,
+    bcol: str = "brblue",
+):
+    rel_dir = rel_dir.strip("/")
+    page = 1
+    per_page = cfg.get("PER_PAGE_LISTING", 9)
+    sel_idx = 0
+
+    while True:
+        reg = build_or_load_registry(homedir, cfg, paths, config_path, verify_mod)
+        _, exec_map, _ = verify_mod.load_global_keys(homedir)
+
+        sub = reg["submenus"].get(rel_dir, {})
+        init_m = sub.get("init", {"name": cfg.get("APP_NAME", "Command Center"), "icon": "🖥️", "workdir": str(homedir / rel_dir), "ssh": ""})
+        title = init_m.get("name", rel_dir)
+        icon = init_m.get("icon", "📁")
+        std_items = sub.get("entries", [])
+        all_item = sub.get("all")
+        default_wdir = init_m.get("workdir", str(homedir / rel_dir))
+        default_ssh = init_m.get("ssh", "")
+        empty_hint = f"(No items in {rel_dir}/ yet — press [+] to create from template)"
+
+        total = len(std_items)
+        total_pages = max(1, (total + per_page - 1) // per_page)
+        page = max(1, min(page, total_pages))
+        start = (page - 1) * per_page
+        page_items = std_items[start : start + per_page]
+        sel_idx = max(0, min(sel_idx, len(page_items) - 1)) if page_items else 0
+
+        keymap = render_screen(
+            cfg.get("APP_NAME", "Command Center"),
+            title,
+            icon,
+            bcol,
+            is_root,
+            page,
+            total_pages,
+            page_items,
+            bool(all_item),
+            sel_idx,
+            empty_hint,
+        )
+        key = read_key_exact()
+
+        if key == "QUIT":
+            sys.stdout.write(ESC + "[H" + ESC + "[J")
+            sys.stdout.flush()
+            sys.exit(0)
+        elif key == "BACKSPACE":
+            if not is_root:
+                return
+        elif key == "UP":
+            if page_items:
+                sel_idx = (sel_idx - 1) % len(page_items)
+        elif key == "DOWN":
+            if page_items:
+                sel_idx = (sel_idx + 1) % len(page_items)
+        elif key == "ENTER":
+            if page_items:
+                execute_entry(page_items[sel_idx], homedir, cfg, paths, config_path, verify_mod, bcol)
+        elif key in ("<", ",", "LEFT"):
+            if page > 1:
+                page -= 1
+                sel_idx = 0
+        elif key in (">", ".", "RIGHT"):
+            if page < total_pages:
+                page += 1
+                sel_idx = 0
+        elif key == "+":
+            create_from_template(homedir, rel_dir, cfg)
+        elif key == "DELETE":
+            if page_items:
+                trash_entry(page_items[sel_idx], homedir, paths)
+        elif key == "UNDO":
+            undo_last_trash(homedir, paths)
+        elif key in keymap:
+            execute_entry(keymap[key], homedir, cfg, paths, config_path, verify_mod, bcol)
+        elif key in exec_map:
+            g = exec_map[key]
+            g_sc = g["script"]
+
+            if g_sc == "BUILTIN_QUIT":
+                sys.stdout.write(ESC + "[H" + ESC + "[J")
+                sys.stdout.flush()
+                sys.exit(0)
+            elif g_sc == "BUILTIN_ALL" and all_item:
+                if not all_item.get("ok", True):
+                    execute_entry(all_item, homedir, cfg, paths, config_path, verify_mod, bcol)
+                    continue
+                sys.stdout.write(ESC + "[H" + ESC + "[J")
+                print(f"{C['bryellow']}⚠️  WARNING: You selected [A] All for {title}.")
+                print(f"This will execute the bulk operation across ALL targets in this menu.{C['reset']}" + NL)
+                ans = input("Are you sure you want to run ALL? [y/N]: ").strip().lower()
+                if ans in ("y", "yes"):
+                    execute_entry(all_item, homedir, cfg, paths, config_path, verify_mod, bcol)
+            elif g_sc == "BUILTIN_EDIT":
+                target_entry = page_items[sel_idx] if page_items else init_m
+                edit_entry_file(target_entry, cfg)
+            elif g_sc == "BUILTIN_INFO":
+                target_entry = page_items[sel_idx] if page_items else init_m
+                show_info_card(target_entry, homedir, cfg)
+            elif g_sc == "BUILTIN_HIDE":
+                if page_items:
+                    toggle_hidden_flag(page_items[sel_idx])
+            elif g_sc == "BUILTIN_NEW":
+                create_from_template(homedir, rel_dir, cfg)
+            elif g_sc == "BUILTIN_UNDO":
+                undo_last_trash(homedir, paths)
+            elif g_sc == "BUILTIN_TERM":
+                t_wdir = page_items[sel_idx].get("workdir") if page_items else default_wdir
+                t_ssh = page_items[sel_idx].get("ssh") if page_items else default_ssh
+                open_context_terminal(homedir, t_wdir or default_wdir, t_ssh or default_ssh)
+            elif g_sc == "BUILTIN_FILEMAN":
+                f_wdir = page_items[sel_idx].get("workdir") if page_items else default_wdir
+                f_ssh = page_items[sel_idx].get("ssh") if page_items else default_ssh
+                open_context_fileman(homedir, cfg, f_wdir or default_wdir, f_ssh or default_ssh)
+            elif g_sc == "BUILTIN_MAN" and rel_dir != "main/man":
+                run_menu("main/man", homedir, cfg, paths, config_path, verify_mod, is_root=False, bcol="brblue")
+            elif g_sc == "BUILTIN_SSH" and rel_dir != "main/ssh":
+                run_menu("main/ssh", homedir, cfg, paths, config_path, verify_mod, is_root=False, bcol="yellow")
+            elif not g_sc.startswith("BUILTIN_"):
+                run_script_target(g_sc, g_sc, default_wdir, homedir, cfg)
+
+def load_update_config(homedir: pathlib.Path) -> dict:
+    ucfg = {
+        "ENABLED": True,
+        "REPO_URL": "",
+        "REMOTE": "origin",
+        "BRANCH": "",
+        "AUTO_BACKUP": True,
+    }
+    ufile = homedir / "update.yaml"
+    if not ufile.is_file():
+        return ucfg
+
+    for raw in ufile.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        key = k.strip().upper()
+        val = v.strip()
+        if val and val[0] in (chr(34), chr(39)):
+            q = val[0]
+            end_q = val.find(q, 1)
+            val = val[1:end_q] if end_q != -1 else val[1:]
+        elif "#" in val:
+            val = val.split("#", 1)[0].strip()
+
+        if key in ("ENABLED", "AUTO_BACKUP"):
+            ucfg[key] = val.lower() in ("true", "1", "yes", "on")
+        elif key in ucfg:
+            ucfg[key] = val
+    return ucfg
+
+def run_git_update(homedir: pathlib.Path, paths: dict, apply_update: bool = False) -> int:
+    ucfg = load_update_config(homedir)
+    if not ucfg.get("ENABLED", True):
+        print(f"{C['bryellow']}ℹ️  Self-update is disabled in update.yaml (ENABLED: false).{C['reset']}")
+        return 0
+
+    remote = ucfg.get("REMOTE", "origin").strip() or "origin"
+    repo_url = ucfg.get("REPO_URL", "").strip()
+    git_dir = homedir / ".git"
+
+    if not git_dir.is_dir():
+        if not repo_url:
+            print(f"{C['bryellow']}ℹ️  Not a git clone ({homedir}) and REPO_URL is blank in update.yaml.{C['reset']}")
+            print("Set REPO_URL in update.yaml or clone from GitHub to enable updates.")
+            return 1
+        print(f"{C['brcyan']}🔧 Initializing git remote ({remote} -> {repo_url})...{C['reset']}")
+        subprocess.run(["git", "-C", str(homedir), "init", "--quiet"])
+        subprocess.run(["git", "-C", str(homedir), "remote", "add", remote, repo_url])
+    elif repo_url:
+        cur_url = subprocess.run(
+            ["git", "-C", str(homedir), "remote", "get-url", remote],
+            capture_output=True, text=True
+        ).stdout.strip()
+        if not cur_url:
+            subprocess.run(["git", "-C", str(homedir), "remote", "add", remote, repo_url])
+        elif cur_url != repo_url:
+            subprocess.run(["git", "-C", str(homedir), "remote", "set-url", remote, repo_url])
+
+    print(f"{C['brcyan']}🔄 Checking {remote} for updates...{C['reset']}")
+    fetch = subprocess.run(["git", "-C", str(homedir), "fetch", remote, "--quiet"])
+    if fetch.returncode != 0:
+        print(f"{C['brred']}❌ Failed to reach remote '{remote}'. Check REPO_URL in update.yaml.{C['reset']}")
+        return 1
+
+    branch = ucfg.get("BRANCH", "").strip()
+    if not branch:
+        branch = subprocess.check_output(
+            ["git", "-C", str(homedir), "rev-parse", "--abbrev-ref", "HEAD"], text=True
+        ).strip()
+
+    has_head = subprocess.run(
+        ["git", "-C", str(homedir), "rev-parse", "--verify", "HEAD"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    ).returncode == 0
+
+    if not has_head:
+        print(f"{C['bryellow']}⬆️  Local repository has no commits yet; ready to pull {remote}/{branch}.{C['reset']}")
+        behind = 1
+    else:
+        behind_raw = subprocess.check_output(
+            ["git", "-C", str(homedir), "rev-list", "--count", f"HEAD..{remote}/{branch}"], text=True
+        ).strip()
+        behind = int(behind_raw) if behind_raw.isdigit() else 0
+
+    if behind == 0:
+        print(f"{C['green']}✅ Command Center is up to date ({remote}/{branch}).{C['reset']}")
+        return 0
+
+    if has_head:
+        print(f"{C['bryellow']}⬆️  Update available: {behind} new commit(s) on {remote}/{branch}.{C['reset']}")
+        log_out = subprocess.check_output(
+            ["git", "-C", str(homedir), "log", "--oneline", f"HEAD..{remote}/{branch}"], text=True
+        ).strip()
+        if log_out:
+            print(NL + log_out + NL)
+
+    if not apply_update:
+        print("Run 'system-update --update' to install.")
+        return 0
+
+    if ucfg.get("AUTO_BACKUP", True):
+        bdir = homedir / "backups"
+        bdir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        snap = bdir / f"pre-update-{ts}.tar.gz"
+        subprocess.run(["tar", "-czf", str(snap), "-C", str(homedir), "config.yaml", "update.yaml", "global_keys", "main", "modules"])
+        print(f"{C['brblack']}📦 Pre-update snapshot saved: {snap.name}{C['reset']}")
+
+    pull = subprocess.run(["git", "-C", str(homedir), "pull", "--ff-only", remote, branch])
+    if pull.returncode != 0:
+        print(f"{C['brred']}❌ Fast-forward pull failed (local edits conflict with upstream).{C['reset']}")
+        return 1
+
+    (paths["CACHE_DIR"] / "registry-cache.json").unlink(missing_ok=True)
+    print(f"{C['green']}✅ Updated cleanly from {remote}/{branch}! Restart system-update to load changes.{C['reset']}")
+    return 0
+
+def main():
+    parser = argparse.ArgumentParser(description="Command Center — Modular Terminal TUI")
+    parser.add_argument("--version", action="store_true", help="Show version and exit")
+    parser.add_argument("--verify", action="store_true", help="Validate config, global_keys, .init, and *.item files")
+    parser.add_argument("--clear-cache", action="store_true", help="Clear persistent registry cache before launching")
+    parser.add_argument("--check-update", action="store_true", help="Check GitHub remote for available updates")
+    parser.add_argument("--update", action="store_true", help="Backup local files and pull latest release via git")
+    parser.add_argument("--config", type=str, default="", help="Path to custom config.yaml")
+    args = parser.parse_args()
+
+    cfg_path = pathlib.Path(os.path.expanduser(args.config)) if args.config else (DEFAULT_HOMEDIR / "config.yaml")
+    cfg = load_config(cfg_path)
+    paths = resolve_paths(cfg)
+    homedir = paths["HOMEDIR"]
+
+    if args.version:
+        print(f"{cfg.get('APP_NAME', 'Command Center')} v{cfg.get('APP_VERSION', APP_VERSION)}")
+        sys.exit(0)
+
+    if args.check_update:
+        sys.exit(run_git_update(homedir, paths, apply_update=False))
+
+    if args.update:
+        sys.exit(run_git_update(homedir, paths, apply_update=True))
+
+    sys.path.insert(0, str(homedir))
+    import verify as verify_mod
+
+    if args.clear_cache:
+        cache_f = paths["CACHE_DIR"] / "registry-cache.json"
+        cache_f.unlink(missing_ok=True)
+        print(f"Cleared cache: {cache_f}")
+
+    if args.verify:
+        errors = 0
+        checked = 0
+        main_root = homedir / "main"
+        for f in sorted(main_root.rglob("*")):
+            if f.is_file() and (f.name == ".init" or f.suffix == ".item"):
+                checked += 1
+                ok, err, _ = verify_mod.verify_file(f, parent_workdir=str(f.parent), homedir=homedir)
+                if not ok:
+                    errors += 1
+                    print(f"[FAIL] {f.relative_to(homedir)}: {err}")
+        print(f"Verified {checked} plugin files ({errors} errors).")
+        sys.exit(1 if errors else 0)
+
+    fd = sys.stdin.fileno() if sys.stdin.isatty() else None
+    saved_tty = termios.tcgetattr(fd) if fd is not None else None
+    try:
+        run_menu(
+            "main",
+            homedir,
+            cfg,
+            paths,
+            cfg_path,
+            verify_mod,
+            is_root=True,
+            bcol=cfg.get("BORDER_COLOR", "brblue"),
+        )
+    finally:
+        if saved_tty is not None and fd is not None:
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved_tty)
+        sys.stdout.write(ESC + "[?25h" + C["reset"])
+        sys.stdout.flush()
+
+if __name__ == "__main__":
+    main()

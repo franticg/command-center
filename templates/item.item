@@ -1,0 +1,26 @@
+#!/usr/bin/env fish
+# --- MENU INIT ---
+# Required: KEY= (use * for 1-9 auto-number), NAME=
+# Optional: Leave any field blank to use defaults (blank SCRIPT= runs this file).
+KEY=*
+NAME=New Menu Item
+ICON=
+DESC=
+SCRIPT=
+WORKDIR=
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---
+
+# --- INFO ---
+# Notes, URLs, account emails, or tags displayed when pressing [I] Info:
+# Website :
+# Account :
+# Notes   :
+# --- END INFO ---
+
+echo "Running "(status filename)"..."

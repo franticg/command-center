@@ -1,0 +1,14 @@
+# --- SUBMENU .init ---
+KEY=C
+NAME=SSH Connect
+ICON=🌐
+DESC=Select an SSH host (or press [T] for remote shell / [F] for remote files)
+SCRIPT=main/ssh/connect
+WORKDIR=~/.ssh
+SSH=
+SORT=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=

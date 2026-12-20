@@ -1,0 +1,14 @@
+# --- SUBMENU .init ---
+KEY=*
+NAME=Special Keys
+ICON=✨
+DESC=Items redirected via SHOWIN=main/special
+SCRIPT=main/special
+WORKDIR=
+SSH=
+SORT=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=

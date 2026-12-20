@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=Add API Key
+ICON=➕
+DESC=Encrypt & store a new API secret + $ENV_VAR mapping
+SCRIPT=modules/ssh-vault.fish add-api
+WORKDIR=vault/api
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

@@ -1,0 +1,7 @@
+# --- SUBMENU .init ---
+KEY=K
+NAME=Host SSH Keys
+ICON=🗝️
+DESC=Manage SSH keys in vault/ssh/
+WORKDIR=$HOMEDIR/vault/ssh
+SCRIPT=main/ssh/keys/host

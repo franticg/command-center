@@ -1,0 +1,21 @@
+# --- MENU INIT ---
+KEY=*
+NAME=Example Server
+ICON=🖥️
+DESC=Example SSH host template (press [E] to edit IP & user)
+SCRIPT=/usr/bin/ssh user@192.168.1.50
+WORKDIR=~
+SSH=user@192.168.1.50
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---
+
+# --- INFO ---
+# Host    : 192.168.1.50
+# User    : user
+# Notes   : Press [E] to replace user@192.168.1.50 with your real host.
+#           Once set, [Enter] connects, [T] opens remote shell, [F] opens remote files.
+# --- END INFO ---

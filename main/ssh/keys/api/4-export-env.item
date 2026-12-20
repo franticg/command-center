@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=Export Env Vars
+ICON=⚡
+DESC=Export mapped API keys to vault/api-env.fish ($ENV_VAR)
+SCRIPT=modules/ssh-vault.fish export-api-env
+WORKDIR=vault/api
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

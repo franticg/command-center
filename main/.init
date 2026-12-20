@@ -1,0 +1,14 @@
+# --- MAIN MENU .init ---
+KEY=*
+NAME=Command Center
+ICON=🖥️
+DESC=Modular folder-driven Linux terminal Command Center
+SCRIPT=main
+WORKDIR=
+SSH=
+SORT=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=

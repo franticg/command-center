@@ -1,0 +1,14 @@
+# --- MENU INIT ---
+KEY=*
+NAME=Add Key
+ICON=➕
+DESC=Generate new Ed25519 SSH keypair in vault/ssh/
+SCRIPT=modules/ssh-vault.fish add-ssh
+WORKDIR=vault/ssh
+SSH=
+SHOWIN=
+HIDDEN=
+GLOBAL=
+CASELOCK=
+AUTH=
+# --- END INIT ---

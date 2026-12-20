@@ -1,0 +1,20 @@
+# ==============================================================================
+#  Command Center v26.12.1 — Global Keys Registry (global_keys)
+#  Format: ICON | KEY | NAME | DESC | SCRIPT | CASELOCK (true/false, default: true)
+# ==============================================================================
+# Baked-in system keys below — do not remove or reuse unless intentional:
+|A|All|Bulk-execute all items in current menu (when supported)|BUILTIN_ALL|true
+✏️|E|Edit|Open selected .init or .item file in $EDITOR|BUILTIN_EDIT|true
+📂|F|Fileman|Open file manager in active WORKDIR (or remote SSH session)|BUILTIN_FILEMAN|true
+👁️|H|Hide|Toggle HIDDEN=true/false on selected item or submenu|BUILTIN_HIDE|true
+ℹ️|I|Info|View metadata, account notes & tags for selected item|BUILTIN_INFO|true
+📘|M|Man Pages|Open documentation & system manuals|BUILTIN_MAN|true
+❌|Q|Quit|Exit Command Center immediately from any screen|BUILTIN_QUIT|true
+🔑|S|SSH & Keys|Open SSH hosts, SSH keys & encrypted API key vault|BUILTIN_SSH|true
+💻|T|Term|Drop open an interactive shell in active WORKDIR (or remote SSH)|BUILTIN_TERM|true
+➕|+|New|Create a new menu item or submenu folder from template|BUILTIN_NEW|true
+↩️|Z|Undo Del|Restore the most recently deleted item from .trash/|BUILTIN_UNDO|true
+◀️|<|Prev Page|Step backward one page when a menu has >9 items|BUILTIN_PREV|true
+▶️|>|Next Page|Step forward one page when a menu has >9 items|BUILTIN_NEXT|true
+
+# Add custom global keys below (set GLOBAL=true in matching .init or .item):
